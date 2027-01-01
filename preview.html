@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Harita karo önizlemesi</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+  <style>
+    html, body, #map { height: 100%; margin: 0; background: #14142b; }
+    .bar { position: absolute; z-index: 1000; top: 10px; left: 50px; display: flex; gap: 6px; flex-wrap: wrap; }
+    .bar button, .bar select {
+      font: 600 13px system-ui; padding: 6px 12px; border-radius: 999px; border: 1px solid #3a3a6a;
+      background: rgba(10,10,30,.88); color: #cfd2ff; cursor: pointer;
+    }
+    .bar button.on { background: #5c7cfa; color: #fff; border-color: #5c7cfa; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div class="bar" id="bar"></div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+  <script>
+    // Geliştirme aracı: weather-data klasöründen sunulur (py -m http.server 8095)
+    const params = new URLSearchParams(location.search);
+    const LAYERS = { t2m: 'Sıcaklık', tp: 'Yağış', wind: 'Rüzgar', rh: 'Nem' };
+    let layer = params.get('layer') || 't2m';
+    let step = Number(params.get('step') ?? 3);
+    let overlay = null;
+
+    const map = L.map('map', { center: [39.2, 35.2], zoom: Number(params.get('z') || 6), minZoom: 4, zoomControl: true });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors', maxZoom: 19,
+    }).addTo(map);
+    const OPACITY = Number(params.get('o') ?? 0.7);
+
+    function draw() {
+      if (overlay) map.removeLayer(overlay);
+      overlay = L.tileLayer(`site/tiles/${layer}_${step}/{z}/{x}/{y}.webp`, {
+        tileSize: 512, zoomOffset: -1, maxNativeZoom: 6, maxZoom: 14, opacity: OPACITY, zIndex: 5,
+      }).addTo(map);
+      document.querySelectorAll('.bar button').forEach(b => b.classList.toggle('on', b.dataset.k === layer));
+    }
+
+    const bar = document.getElementById('bar');
+    for (const [k, label] of Object.entries(LAYERS)) {
+      const b = document.createElement('button');
+      b.textContent = label; b.dataset.k = k;
+      b.onclick = () => { layer = k; draw(); };
+      bar.appendChild(b);
+    }
+    const sel = document.createElement('select');
+    [0, 3, 6, 9, 12, 15, 18, 21, 24].forEach(s => {
+      const o = document.createElement('option'); o.value = s; o.textContent = `+${s} sa`;
+      if (s === step) o.selected = true; sel.appendChild(o);
+    });
+    sel.onchange = () => { step = Number(sel.value); draw(); };
+    bar.appendChild(sel);
+    draw();
+  </script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+name: Hava verisini güncelle
+
+on:
+  schedule:
+    # DWD'nin 120 saatlik ICON-EU çalıştırmaları (00/06/12/18 UTC) yaklaşık 3 saat 10 dakika sonra
+    # tamamlanır. Her biri için iki yedek deneme daha var: yeni veri yoksa iş yarım dakikada biter.
+    - cron: "25 3,4,6,9,10,12,15,16,18,21,22,0 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# Aynı anda tek üretim; süren iş yarıda kesilmez, sıradaki bekler
+concurrency:
+  group: hava-verisi
+  cancel-in-progress: false
+
+jobs:
+  kontrol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+    outputs:
+      yeni: ${{ steps.bak.outputs.yeni }}
+      site: ${{ steps.bak.outputs.site }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Pages kapalıysa uzun üretimden önce, anlaşılır bir mesajla dur
+      - name: Pages açık mı?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cevap=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>&1) || true
+          echo "Pages: $cevap"
+          case "$cevap" in
+            *"Not Found"*|legacy)
+              echo "::error title=Pages ayarı eksik::Settings > Pages > Source kısmında GitHub Actions seç, sonra bu işi yeniden çalıştır."
+              exit 1 ;;
+          esac
+
+      - name: Yeni veri var mı?
+        id: bak
+        env:
+          PAGES_URL: ${{ vars.PAGES_URL }}
+          ZORLA: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+        run: python3 yeni_veri.py
+
+  uret:
+    needs: kontrol
+    if: needs.kontrol.outputs.yeni == 'evet'
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Bağımlılıkları kur
+        run: pip install -r requirements.txt
+
+      - name: Harita görüntülerini üret
+        run: python build.py
+
+      # build.py site/ klasörünü sıfırladığı için SONRA çalışır
+      - name: İl ve ilçe tahminlerini üret
+        run: python points.py
+
+      # Önceki arşiv yayındaki siteden indirilir. Dosya yoksa (ilk yayın) boş başlar; ağ hatasında
+      # iş durur ve yayın yapılmaz, böylece birikmiş arşiv silinmez.
+      - name: Geçmiş arşivini güncelle
+        env:
+          HISTORY_PREV_URL: ${{ needs.kontrol.outputs.site }}
+        run: python history.py
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  yayinla:
+    needs: uret
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
